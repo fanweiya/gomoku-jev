@@ -40,11 +40,26 @@ class FakeAudio {
     for (const fn of this.listeners.get('error') ?? []) fn();
   }
 
+  // 非空时下一次 play() 直接以此错误拒绝（自动播放策略建模，见下）。
+  rejectWith: Error | null = null;
+
   play(): Promise<void> {
-    // 真实语义：play() 挂起期间元素仍 paused，播放真正开始（promise
-    // resolve）才置 paused=false；被拒（NotAllowedError/AbortError）
-    // 后元素仍 paused。此前替身在 play() 里无条件置 paused=false，
-    // 用例的关键断言建立在这一失真之上（审查 N4）。
+    // WHATWG internal play steps：play() 被调用时若 paused 为 true，
+    // 同步置 paused=false——发生在数据加载与 promise 结算之前。
+    // 「挂起期仍 paused」不是真实语义：上一版替身曾如此建模，使
+    // stop() 跳过淡出分支、计数断言建立在替身特有前提上（审查
+    // #649 复核不成立）；基线替身在 play() 里置 paused=false 恰与
+    // 规范一致，并非失真来源。promise 的 resolve 只表示播放真正
+    // 开始，不承担 paused 的迁移。
+    if (this.rejectWith) {
+      // 自动播放被拒单独建模：play() 直接返回 rejected promise，
+      // 不改 paused（Chromium 实测错误拒绝后 paused 保持 true）、
+      // 不登记挂起 promise。
+      const err = this.rejectWith;
+      this.rejectWith = null;
+      return Promise.reject(err);
+    }
+    this.paused = false;
     let resolve!: () => void;
     let reject!: (err: Error) => void;
     const promise = new Promise<void>((r, j) => {
@@ -55,12 +70,10 @@ class FakeAudio {
       promise,
       resolve: () => {
         this.pendingPlays.delete(deferred);
-        this.paused = false;
         resolve();
       },
       reject: (err: Error) => {
         this.pendingPlays.delete(deferred);
-        this.paused = true;
         reject(err);
       },
     };
@@ -124,22 +137,21 @@ class FakeAudioContext {
   currentTime = 0;
   destination = {};
   oscillators: FakeOscillator[] = [];
-  resumed = false;
-  suspended = false;
 
   constructor() {
     FakeAudioContext.instances.push(this);
   }
 
   // state 必须随 suspend()/resume() 真实迁移：生产代码三处分支都以
-  // ctx.state === 'suspended' 为判断条件，替身只改布尔位会让这些
-  // 分支永不进入且无从断言（审查 N1）。
+  // ctx.state === 'suspended' 为判断条件。替身只维护 state 一份
+  // 状态（旧版与之重复的 resumed/suspended 布尔位已删，审查 #649
+  // 复核）。模型简化如实标注：真实 resume() 的 state 迁移是异步
+  // 的，此处同步迁移；生产代码 resume 后不读 state，不产生假绿
+  //（审查 #646 复核标注为模型简化/实机未验证）。
   resume(): void {
-    this.resumed = true;
     this.state = 'running';
   }
   suspend(): void {
-    this.suspended = true;
     this.state = 'suspended';
   }
   close(): void {}
@@ -223,7 +235,7 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('stop 后 play() promise reject 时 .catch() 守卫接住，不启动兜底合成器', async () => {
+  it('stop 后淡出 pause() 中断挂起 play()，.catch() 守卫接住 AbortError，不启动兜底合成器', async () => {
     // 在原型上监听：.catch() 守卫生效时 startFallbackSynth 根本不
     // 被调用；若只剩入口守卫兜底，本断言会失败 —— 两层守卫可区分。
     const fallbackSpy = vi.spyOn(
@@ -244,21 +256,26 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
 
       synth.start();
       expect(audio.playDeferreds).toHaveLength(1);
+      // 阶段一：play() 已按规范同步置 paused=false（promise 仍挂起）。
+      expect(audio.paused).toBe(false);
 
-      // stop() 在先，play() promise 随后才拒绝（被 pause 中断的
-      // play() 以 AbortError 拒绝的真实时序）。此时 play() 尚未真正
-      // 开始播放、元素仍 paused，stop() 不会建淡出 interval —— 此前
-      // 断言「剩 1 个淡出 interval」是替身在 play() 里提前置
-      // paused=false 的失真产物（审查 N4）。
+      // 真实因果链（审查 #649 复核要求）：正因 paused=false，
+      // stop() 才进淡出分支、建起 1 个淡出 interval —— 不再靠手动
+      // reject() 伪造 AbortError，也不以「剩 0 个定时器」这类建立
+      // 在替身特有语义上的计数收尾。
       synth.stop();
-      audio.playDeferreds[0].reject(new Error('AbortError'));
+      expect(vi.getTimerCount()).toBe(1);
+
+      // 淡出跑完 → 生产代码调 audio.pause() → 替身按规范以
+      // AbortError 中断挂起的 play() → 拒绝经 .catch() 守卫接住。
+      await vi.advanceTimersByTimeAsync(12 * 35 + 100);
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
 
-      // .catch() 守卫（isPlaying 为 false 即返回）生效：兜底合成器
-      // 全程未建 —— 未调用入口、无 AudioContext、无 drone、无下音符
-      // 定时器、无任何残留定时器；元素保持 paused。
+      // 阶段二：.catch() 守卫（isPlaying 为 false 即返回）生效：
+      // 兜底合成器全程未建 —— 未调用入口、无 AudioContext、无
+      // 残留定时器；淡出已把元素 pause。
       expect(fallbackSpy).not.toHaveBeenCalled();
       expect(FakeAudioContext.instances).toHaveLength(0);
       expect(vi.getTimerCount()).toBe(0);
@@ -275,13 +292,37 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
     }
   });
 
+  it('stop 后 play() promise 才 resolve 时 .then() 守卫拦下，不再淡入', async () => {
+    const synth = new AncientBgmSynth();
+    const audio = FakeAudio.instances[0];
+
+    synth.start();
+    // play() 已同步置 paused=false，stop() 走淡出分支（1 个 interval）。
+    synth.stop();
+    expect(vi.getTimerCount()).toBe(1);
+
+    // play() promise 在 stop 之后才结算：.then() 守卫（isPlaying 为
+    // false 即返回）拦下，不调 fadeInAudio。此前删掉该守卫套件全绿
+    //（审查 M9，与 .catch() 守卫对称的既有缺口）：守卫失效时淡入
+    // interval 会顶掉淡出 interval、audio 永远不被 pause，下面两条
+    // 断言即红。
+    audio.playDeferreds[0].resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await vi.advanceTimersByTimeAsync(12 * 35 + 100);
+    expect(audio.paused).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('stop→start 往返后 play() 再 reject，兜底合成器仍能正常启动', async () => {
     const synth = new AncientBgmSynth();
     const audio = FakeAudio.instances[0];
 
-    // 第一轮：play() 拒绝 → 兜底合成器真实启动。
+    // 第一轮：play() 被自动播放策略直接拒 → 兜底合成器真实启动。
+    audio.rejectWith = new Error('NotAllowedError');
     synth.start();
-    audio.playDeferreds[0].reject(new Error('NotAllowedError'));
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -299,18 +340,16 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
     expect(ctx.oscillators.every((osc) => osc.stopped)).toBe(true);
     await vi.advanceTimersByTimeAsync(600);
     expect(vi.getTimerCount()).toBe(0);
-    expect(ctx.suspended).toBe(true);
     expect(ctx.state).toBe('suspended');
 
-    // 第二轮：重新 start()，play() 再拒绝 → 兜底合成器重新启动，
-    // 不是被上一轮的 stop 锁死：新起 2 个 drone、新排下音符定时器。
-    // start() 入口先把 suspended 的 ctx resume 回 running（源码
-    // start() 的 resume 分支，此前从未被任何用例走进，审查 N1）。
+    // 第二轮：重新 start()，play() 再被直接拒 → 兜底合成器重新
+    // 启动，不是被上一轮的 stop 锁死：新起 2 个 drone、新排下音符
+    // 定时器。start() 入口先把 suspended 的 ctx resume 回 running
+    //（源码 start() 的 resume 分支，此前从未被任何用例走进，
+    // 审查 N1）——只断言 state 本身，不再另设布尔位重复记录。
+    audio.rejectWith = new Error('NotAllowedError');
     synth.start();
-    expect(ctx.resumed).toBe(true);
     expect(ctx.state).toBe('running');
-    expect(audio.playDeferreds).toHaveLength(2);
-    audio.playDeferreds[1].reject(new Error('NotAllowedError'));
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -328,11 +367,11 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
     expect(FakeAudioContext.instances).toHaveLength(0);
     expect(vi.getTimerCount()).toBe(0);
 
-    // 守卫是纯返回、不是锁死状态：随后正常 start() + play() 拒绝，
-    // 兜底合成器仍能启动。
+    // 守卫是纯返回、不是锁死状态：随后正常 start() + play() 被
+    // 直接拒，兜底合成器仍能启动。
     const audio = FakeAudio.instances[0];
+    audio.rejectWith = new Error('NotAllowedError');
     synth.start();
-    audio.playDeferreds[0].reject(new Error('NotAllowedError'));
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
@@ -348,15 +387,14 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
     const synth = new AncientBgmSynth();
     const audio = FakeAudio.instances[0];
 
+    audio.rejectWith = new Error('NotAllowedError');
     synth.start();
-    audio.playDeferreds[0].reject(new Error('NotAllowedError'));
     await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
 
     expect(FakeAudioContext.instances).toHaveLength(1);
     const ctx = FakeAudioContext.instances[0];
-    expect(ctx.resumed).toBe(true);
     expect(ctx.state).toBe('running');
     expect(ctx.oscillators).toHaveLength(2);
     expect(ctx.oscillators.every((osc) => osc.started)).toBe(true);
@@ -367,29 +405,45 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
     // initAudioElement() 的 error 监听与 .catch() 同属守卫调用图；
     // 此前 FakeAudio.addEventListener 是空实现、无从派发，这条接线
     // 完全无测（审查 N2）。
-    const synth = new AncientBgmSynth();
-    const audio = FakeAudio.instances[0];
+    // 覆盖边界如实标注：振荡器/定时器断言只能钉住「stop 后不再
+    // 启动兜底」这一行为结果，分不清监听内守卫与 startFallbackSynth
+    // 入口守卫（删前者会被后者兜住，审查 M7）；故另加原型 spy——
+    // 监听内守卫失效时入口会被多调一次，调用次数才钉得住它本身。
+    const fallbackSpy = vi.spyOn(
+      AncientBgmSynth.prototype as unknown as { startFallbackSynth: () => void },
+      'startFallbackSynth',
+    );
+    try {
+      const synth = new AncientBgmSynth();
+      const audio = FakeAudio.instances[0];
 
-    // 播放中（play() 尚挂起）文件加载失败 → error → 兜底启动。
-    synth.start();
-    audio.emitError();
-    expect(FakeAudioContext.instances).toHaveLength(1);
-    const ctx = FakeAudioContext.instances[0];
-    expect(ctx.oscillators).toHaveLength(2);
-    expect(ctx.oscillators.every((osc) => osc.started)).toBe(true);
-    expect(vi.getTimerCount()).toBe(1); // scheduleNextNote 的下音符定时器
+      // 播放中（play() 尚挂起）文件加载失败 → error → 兜底启动。
+      synth.start();
+      audio.emitError();
+      expect(FakeAudioContext.instances).toHaveLength(1);
+      const ctx = FakeAudioContext.instances[0];
+      expect(ctx.oscillators).toHaveLength(2);
+      expect(ctx.oscillators.every((osc) => osc.started)).toBe(true);
+      expect(vi.getTimerCount()).toBe(1); // scheduleNextNote 的下音符定时器
+      expect(fallbackSpy).toHaveBeenCalledTimes(1);
 
-    // stop 后再来 error：监听内的 isPlaying 守卫拦下，不再启动。
-    synth.stop();
-    await vi.advanceTimersByTimeAsync(600);
-    audio.emitError();
-    expect(ctx.oscillators).toHaveLength(2);
-    expect(vi.getTimerCount()).toBe(0);
+      // stop 后再来 error：监听内的 isPlaying 守卫拦下，不再启动，
+      // 入口调用次数仍为 1。
+      synth.stop();
+      await vi.advanceTimersByTimeAsync(600);
+      audio.emitError();
+      expect(ctx.oscillators).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(fallbackSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fallbackSpy.mockRestore();
+    }
   });
 
-  it('pause() 中断挂起的 play() 时 promise 以 AbortError 拒绝且元素仍 paused', async () => {
-    // 替身语义自检（审查 N4）：复现生产注释所述真实时序，靠手动
-    // reject 拼不出来。
+  it('替身语义自检：play() 同步置 paused=false，pause() 以 AbortError 中断挂起的 play()', async () => {
+    // 替身语义自检（审查 #649 复核）：三项子命题按 WHATWG 规范与
+    // Chromium 实测钉死——play() 同步置 paused=false；pause() 以
+    // AbortError 中断挂起的 play()；中断后 paused 为 true。
     new AncientBgmSynth();
     const audio = FakeAudio.instances[0];
 
@@ -398,10 +452,22 @@ describe('AncientBgmSynth 双 play() 淡入泄漏', () => {
       () => 'resolved',
       (err: Error) => `rejected:${err.message}`,
     );
-    expect(audio.paused).toBe(true); // 挂起期间尚未开始播放
+    // internal play steps 在 promise 结算前同步改 paused。
+    expect(audio.paused).toBe(false);
 
     audio.pause();
     await expect(settled).resolves.toBe('rejected:AbortError');
     expect(audio.paused).toBe(true);
+  });
+
+  it('替身语义自检：自动播放被拒建模为直接 reject，paused 不变', async () => {
+    new AncientBgmSynth();
+    const audio = FakeAudio.instances[0];
+
+    audio.rejectWith = new Error('NotAllowedError');
+    await expect(audio.play()).rejects.toThrow('NotAllowedError');
+    // 直接拒绝不经挂起 promise：paused 保持 true、无挂起项残留。
+    expect(audio.paused).toBe(true);
+    expect(audio.playDeferreds).toHaveLength(0);
   });
 });

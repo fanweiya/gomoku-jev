@@ -5,6 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // vi.stubGlobal 会被 hoisted 到文件顶部，先于 JevClient 的模块初始化。
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
+const storage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => storage.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    storage.set(key, value);
+  },
+});
 
 import { chooseAiMove } from "../src/game/JevClient";
 
@@ -16,6 +23,11 @@ const CANDIDATES = [
 describe("chooseAiMove", () => {
   beforeEach(() => {
     fetchMock.mockClear();
+    storage.clear();
+    storage.set(
+      "gomoku_jev_ai_config",
+      JSON.stringify({ providerId: "typesafe", apiKey: "test-key" }),
+    );
   });
   it('returns the fallback choice for an empty candidate list', async () => {
     const choice = await chooseAiMove('board', []);
@@ -70,5 +82,27 @@ describe("chooseAiMove", () => {
     const choice = await chooseAiMove('board', CANDIDATES);
     expect(choice.source).toBe('fallback');
     expect(choice.key).toBe('H8');
+  });
+
+  it('falls back locally without calling /api/jev when client-key preset lacks apiKey', async () => {
+    storage.clear();
+    const choice = await chooseAiMove('board', CANDIDATES);
+    expect(choice.source).toBe('fallback');
+    expect(choice.key).toBe('H8');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('calls /api/jev without client apiKey when using server-key Clef endpoint', async () => {
+    storage.set(
+      "gomoku_jev_ai_config",
+      JSON.stringify({ providerId: "cf-clef", apiKey: "" }),
+    );
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      answers: { next_move: { choice: 'I8', confidence: 0.5 } },
+    }), { status: 200 }));
+    const choice = await chooseAiMove('board', CANDIDATES);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(choice.source).toBe('jev');
+    expect(choice.key).toBe('I8');
   });
 });

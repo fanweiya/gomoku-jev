@@ -1,5 +1,6 @@
 import { loadAiConfig } from './AiConfig';
 import { createBoard, formatBoardWithCoordinates, cellKey } from './GomokuCore';
+import { allowsServerKey } from '../../functions/api/upstream-allowlist';
 
 export interface MoveChoice {
   row: number;
@@ -55,6 +56,11 @@ export async function chooseAiMove(
     // 由外层 catch 降级为本地启发式，不发出用错模型的请求。
     if (!config.model) {
       throw new Error('模型名称为空：自定义通道请在设置中填写模型。');
+    }
+
+    // Non-Clef endpoints require a client key; fall back locally before triggering guaranteed 401 responses.
+    if (!config.apiKey && !allowsServerKey(config.endpoint)) {
+      return fallbackChoice;
     }
 
     const criteria: Record<string, string> = {};

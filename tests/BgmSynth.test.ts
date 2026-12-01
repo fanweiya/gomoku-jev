@@ -52,9 +52,12 @@ class FakeAudio {
     // 规范一致，并非失真来源。promise 的 resolve 只表示播放真正
     // 开始，不承担 paused 的迁移。
     if (this.rejectWith) {
-      // 自动播放被拒单独建模：play() 直接返回 rejected promise，
-      // 不改 paused（Chromium 实测错误拒绝后 paused 保持 true）、
-      // 不登记挂起 promise。
+      // 自动播放被拒单独建模：依据 WHATWG play() 步骤 1——元素
+      // 不被允许播放时，在新建 promise、登记 pending、执行
+      // internal play steps 之前，直接返回以 NotAllowedError
+      // 拒绝的 promise，故不改 paused、不登记挂起 promise。
+      // （此前注释以「Chromium 实测错误拒绝后 paused 保持 true」
+      // 为据，该实测未能独立复现，改引规范原文。）
       const err = this.rejectWith;
       this.rejectWith = null;
       return Promise.reject(err);
@@ -86,6 +89,10 @@ class FakeAudio {
     this.paused = true;
     // HTML 规范：pause() 会中断挂起的 play()，使其以 AbortError 拒绝
     // ——生产注释描述的正是这一真实时序，替身须能复现。
+    // 模型简化如实标注：规范是在排队的任务中以 AbortError
+    // DOMException 拒绝挂起 promise，替身在此同步执行、且以普通
+    // Error（message 为 'AbortError'）代替 DOMException；生产
+    // 代码不读拒绝原因，不产生假绿。
     for (const deferred of [...this.pendingPlays]) {
       deferred.reject(new Error('AbortError'));
     }

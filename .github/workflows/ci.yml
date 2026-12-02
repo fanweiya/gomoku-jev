@@ -22,13 +22,13 @@ env:
 
 jobs:
   web:
-    name: Web tests and build
+    name: 网页测试与构建
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - name: Prepare build directories
+      - name: 创建构建目录
         run: mkdir -p "$TMPDIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
 
       - uses: actions/setup-node@v7
@@ -36,16 +36,16 @@ jobs:
           node-version: 24
           cache: npm
 
-      - name: Install locked dependencies
+      - name: 安装锁定依赖
         run: npm ci
 
-      - name: Install browser dependencies
+      - name: 安装浏览器依赖
         run: npm exec -- playwright install --with-deps chromium webkit
 
-      - name: Test rules, clients, and browsers
+      - name: 测试规则、客户端与浏览器
         run: npm test
 
-      - name: Typecheck and build
+      - name: 检查类型并构建
         run: npm run build
 
       - uses: actions/upload-artifact@v7

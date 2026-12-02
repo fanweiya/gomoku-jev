@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  TMPDIR: ${{ github.workspace }}/artifacts/ci/tmp
+  TMP: ${{ github.workspace }}/artifacts/ci/tmp
+  TEMP: ${{ github.workspace }}/artifacts/ci/tmp
+  npm_config_cache: ${{ github.workspace }}/artifacts/ci/npm-cache
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/artifacts/ci/playwright
+  XDG_CONFIG_HOME: ${{ github.workspace }}/artifacts/ci/xdg-config
+  XDG_CACHE_HOME: ${{ github.workspace }}/artifacts/ci/xdg-cache
+
+jobs:
+  web:
+    name: Web tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Prepare build directories
+        run: mkdir -p "$TMPDIR" "$npm_config_cache" "$PLAYWRIGHT_BROWSERS_PATH" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install browser dependencies
+        run: npm exec -- playwright install --with-deps chromium webkit
+
+      - name: Test rules, clients, and browsers
+        run: npm test
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gomoku-dist
+          path: dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

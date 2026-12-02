@@ -101,6 +101,8 @@ functions/
 
 ## 🧪 测试
 
+GitHub Actions 在面向 main 的 pull request、main 更新与手动触发时执行锁定依赖安装、Vitest、Playwright Chromium/WebKit 测试，以及 TypeScript 检查和 Vite 生产构建。CI 产物保存在 `gomoku-dist`，流程不需要生产部署凭据。
+
 ```bash
 bun run test:unit # 运行单元测试（GomokuCore 规则、JevClient 降级与客户端逻辑）
 ```

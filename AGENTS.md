@@ -20,7 +20,7 @@
 - 单元测试：`bun run test:unit`（vitest，覆盖 GomokuCore 规则、JevClient 降级、代理安全、BGM）。
 - 全量测试：`npm test` 串联单元测试与 Playwright（tests/visual.spec.ts 等）；只验视觉用 `npm run verify:visual`。
 - 构建：`npm run build`（tsc + vite build）；部署到 Cloudflare Pages 用 Windows 下 deploy.ps1，或手动 `npx wrangler pages deploy dist --project-name gomoku-jev`。
-- 本仓无 CI 配置，验证靠本地命令，提交前至少跑 test:unit。
+- CI（.github/workflows/ci.yml）跑 npm test 与 npm run build 并上传 dist 产物；本地提交前至少跑 test:unit。
 
 ## 成功标准（基线/护栏，待实测补数）
 

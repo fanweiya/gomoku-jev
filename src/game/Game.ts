@@ -22,6 +22,20 @@ import { loadAiConfig } from './AiConfig';
 import { disposeObject3D } from '../utils/dispose';
 import { getRandom, setSeed } from '../utils/random';
 
+type GameResult = 'win' | 'lose' | 'draw';
+
+function isGameResult(value: unknown): value is GameResult {
+  return value === 'win' || value === 'lose' || value === 'draw';
+}
+
+/** localStorage 是外部数据：非法条目在边界丢弃，内部只见 GameResult */
+function parseResults(raw: string | null): GameResult[] {
+  if (!raw) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(isGameResult);
+}
+
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -841,7 +855,7 @@ export class Game {
     try {
       const key = 'gomoku-jev-results';
       const raw = window.localStorage.getItem(key);
-      const results: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const results = parseResults(raw);
       results.push(winner === 'human' ? 'win' : winner === 'ai' ? 'lose' : 'draw');
       window.localStorage.setItem(key, JSON.stringify(results.slice(-30)));
     } catch {
@@ -852,7 +866,7 @@ export class Game {
   private recordText(): string {
     try {
       const raw = window.localStorage.getItem('gomoku-jev-results');
-      const results: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+      const results = parseResults(raw);
       if (results.length === 0) {
         return '';
       }

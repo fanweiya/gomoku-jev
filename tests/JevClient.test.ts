@@ -53,6 +53,14 @@ describe("chooseAiMove", () => {
     expect(choice.probabilities).toEqual({ H8: 0.3, I8: 0.7 });
   });
 
+  it('drops non-number probabilities from the upstream response', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      answers: { next_move: { choice: 'I8', confidence: 0.7, probabilities: { H8: '0.3', I8: 0.7, ZZ9: null } } },
+    }), { status: 200 }));
+    const choice = await chooseAiMove('board', CANDIDATES);
+    expect(choice.probabilities).toEqual({ I8: 0.7 });
+  });
+
   it('falls back to the first candidate on HTTP failure', async () => {
     fetchMock.mockResolvedValueOnce(new Response('boom', { status: 500 }));
     const choice = await chooseAiMove('board', CANDIDATES);

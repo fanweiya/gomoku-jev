@@ -132,9 +132,15 @@ export async function chooseAiMove(
         ? data.answers.next_move.confidence
         : 0;
 
-      const probabilities = (data?.answers?.next_move?.probabilities && typeof data.answers.next_move.probabilities === 'object')
-        ? (data.answers.next_move.probabilities as Record<string, number>)
-        : {};
+      const rawProbabilities: unknown = data?.answers?.next_move?.probabilities;
+      const probabilities: Record<string, number> = {};
+      if (rawProbabilities && typeof rawProbabilities === 'object') {
+        for (const [key, value] of Object.entries(rawProbabilities)) {
+          if (typeof value === 'number' && Number.isFinite(value)) {
+            probabilities[key] = value;
+          }
+        }
+      }
 
       return {
         row: selected.row,

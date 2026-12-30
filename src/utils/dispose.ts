@@ -1,13 +1,37 @@
 import * as THREE from 'three';
 
+type MeshLike = THREE.Object3D & {
+  isMesh: true;
+  geometry?: THREE.BufferGeometry;
+  material?: THREE.Material | THREE.Material[];
+};
+
+type TextureLike = {
+  isTexture: true;
+  dispose: () => void;
+};
+
+function isMeshLike(value: unknown): value is MeshLike {
+  return typeof value === 'object' && value !== null
+    && 'isMesh' in value && value.isMesh === true;
+}
+
+function isTextureLike(value: unknown): value is TextureLike {
+  return typeof value === 'object' && value !== null
+    && 'isTexture' in value && value.isTexture === true
+    && 'dispose' in value && typeof value.dispose === 'function';
+}
+
 export function disposeObject3D(root: THREE.Object3D): void {
   root.traverse((object: THREE.Object3D) => {
-    const mesh = object as THREE.Mesh;
-    if (mesh.geometry) {
-      mesh.geometry.dispose();
+    if (!isMeshLike(object)) {
+      return;
+    }
+    if (object.geometry) {
+      object.geometry.dispose();
     }
 
-    const materials = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+    const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
     for (const material of materials) {
       disposeMaterial(material);
     }
@@ -17,13 +41,9 @@ export function disposeObject3D(root: THREE.Object3D): void {
 function disposeMaterial(material: THREE.Material): void {
   const values = Object.values(material as unknown as Record<string, unknown>);
   for (const value of values) {
-    if (isThreeTexture(value)) {
+    if (isTextureLike(value)) {
       value.dispose();
     }
   }
   material.dispose();
-}
-
-function isThreeTexture(value: unknown): value is THREE.Texture {
-  return Boolean(value && typeof value === 'object' && (value as { isTexture?: boolean }).isTexture);
 }

@@ -18,23 +18,10 @@ import {
   type Cell,
 } from './GomokuCore';
 import { chooseAiMove } from './JevClient';
+import { createResultId, readRecordText, recordGameResult } from './Results';
 import { loadAiConfig } from './AiConfig';
 import { disposeObject3D } from '../utils/dispose';
 import { getRandom, setSeed } from '../utils/random';
-
-type GameResult = 'win' | 'lose' | 'draw';
-
-function isGameResult(value: unknown): value is GameResult {
-  return value === 'win' || value === 'lose' || value === 'draw';
-}
-
-/** localStorage 是外部数据：非法条目在边界丢弃，内部只见 GameResult */
-function parseResults(raw: string | null): GameResult[] {
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter(isGameResult);
-}
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -78,6 +65,8 @@ export class Game {
   private aiThinkingStartTime: number | null = null;
   // AI 请求代际计数器：重开新局时递增，使在途的旧请求返回后被识别为过期而丢弃
   private aiGeneration = 0;
+  // 本局战绩编号：开局确定、终局只写这一局的键，多标签终局互不覆盖
+  private currentGameId = createResultId();
 
   /** 落子历史（悔棋与棋谱共用），按落子顺序记录 */
   private moveHistory: { row: number; col: number; color: 1 | 2 }[] = [];
@@ -678,8 +667,9 @@ export class Game {
       this.applyAiMove(row, col, key, confidence, source);
     } catch (error) {
       console.error('AI 走棋处理发生异常:', error);
-      // 异常兜底：把回合交还给玩家，避免永久卡死在"思考中"
-      if (this.turn === 'ai') {
+      // 异常兜底：把回合交还给玩家，避免永久卡死在"思考中"。
+      // 与成功路径同一道代次检查：旧局请求抛错时新局可能也轮到 AI，不能把新局交还玩家
+      if (this.turn === 'ai' && generation === this.aiGeneration) {
         this.turn = 'human';
         this.aiThinkingStartTime = null;
         this.hud.setHumanTurn('AI 出错，已交还回合');
@@ -808,6 +798,7 @@ export class Game {
     this.aiThinkingStartTime = null;
     // 新局递增代际，使重开前在途的旧 AI 请求返回后被识别为过期而丢弃
     this.aiGeneration++;
+    this.currentGameId = createResultId();
 
     this.boardView.reset();
     this.shakeRemaining = 0;
@@ -850,14 +841,14 @@ export class Game {
     this.publishDiagnostics(true);
   }
 
-  /** 跨局战绩：localStorage 存最近 30 局结果，终局时追加一次 */
+  /** 跨局战绩：每局一个 localStorage 键，读端取最近 30 局（见 Results.ts） */
   private recordResult(winner: 'human' | 'ai' | 'draw'): void {
     try {
-      const key = 'gomoku-jev-results';
-      const raw = window.localStorage.getItem(key);
-      const results = parseResults(raw);
-      results.push(winner === 'human' ? 'win' : winner === 'ai' ? 'lose' : 'draw');
-      window.localStorage.setItem(key, JSON.stringify(results.slice(-30)));
+      recordGameResult(
+        window.localStorage,
+        winner === 'human' ? 'win' : winner === 'ai' ? 'lose' : 'draw',
+        this.currentGameId,
+      );
     } catch {
       // 隐私模式等场景下 localStorage 不可用：战绩只是展示层，静默跳过
     }
@@ -865,16 +856,7 @@ export class Game {
 
   private recordText(): string {
     try {
-      const raw = window.localStorage.getItem('gomoku-jev-results');
-      const results = parseResults(raw);
-      if (results.length === 0) {
-        return '';
-      }
-      const recent = results.slice(-10);
-      const wins = recent.filter((r) => r === 'win').length;
-      const losses = recent.filter((r) => r === 'lose').length;
-      const draws = recent.length - wins - losses;
-      return `近 ${recent.length} 局 ${wins} 胜 ${losses} 负 ${draws} 和`;
+      return readRecordText(window.localStorage);
     } catch {
       return '';
     }

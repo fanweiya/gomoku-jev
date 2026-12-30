@@ -217,11 +217,23 @@ export async function testAiConnection(config: {
       signal: controller.signal,
     });
 
+    const bodyText = await response.text();
     if (response.ok) {
-      return { ok: true, message: '连接成功，服务正常响应！' };
+      // 只看 200 会把选了候选外坐标、空对象、HTML 错误页都报成成功，
+      // 而对局里这些响应全部走本地兜底。测试结论必须与对局可用性一致：
+      // 响应须给出候选内的选点（此处唯一候选 testKey）才算连接成功。
+      let choice: unknown;
+      try {
+        choice = JSON.parse(bodyText)?.answers?.next_move?.choice;
+      } catch {
+        choice = undefined;
+      }
+      if (choice === testKey) {
+        return { ok: true, message: '连接成功，服务正常响应！' };
+      }
+      return { ok: false, message: '连接失败：服务有响应，但未给出可用选点，对局将走本地兜底。' };
     }
 
-    const bodyText = await response.text();
     let detail = '';
     try {
       const errJson = JSON.parse(bodyText);

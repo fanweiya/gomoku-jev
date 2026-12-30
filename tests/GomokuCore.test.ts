@@ -4,6 +4,7 @@ import {
   cellKey,
   checkWin,
   createBoard,
+  formatMovesText,
   getCandidates,
   isBoardFull,
   type Board,
@@ -18,6 +19,10 @@ describe('cellKey', () => {
     expect(cellKey(0, 0)).toBe('A1');
     expect(cellKey(14, 14)).toBe('O15');
     expect(cellKey(7, 7)).toBe('H8');
+    // 非对角点：只测对角线时行列写反也测不出来
+    expect(cellKey(0, 14)).toBe('O1');
+    expect(cellKey(14, 0)).toBe('A15');
+    expect(cellKey(2, 5)).toBe('F3');
   });
 
   it('returns empty string for out-of-range or non-integer input', () => {
@@ -118,5 +123,25 @@ describe('getCandidates', () => {
     const candidates = getCandidates(board, 2);
     expect(candidates[0]).toMatchObject({ row: 7, col: 7 });
     expect(candidates[0].description).toContain('block');
+  });
+});
+
+describe('formatMovesText', () => {
+  const B = (row: number, col: number) => ({ row, col, color: 1 as const });
+  const W = (row: number, col: number) => ({ row, col, color: 2 as const });
+
+  it('正常交替与旧格式一致', () => {
+    expect(formatMovesText([B(7, 7), W(8, 8), B(7, 8), W(8, 7)]))
+      .toBe('1. 黑 H8 · 白 I9  2. 黑 I8 · 白 H9');
+  });
+
+  it('非交替黑白白黑不倒排：黑步不回填只有白步的回合', () => {
+    expect(formatMovesText([B(0, 0), W(0, 1), W(0, 2), B(0, 3)]))
+      .toBe('1. 黑 A1 · 白 B1  2. 白 C1  3. 黑 D1');
+  });
+
+  it('人类连下两手后续标注不被错位', () => {
+    expect(formatMovesText([B(7, 7), B(7, 8), W(8, 8)]))
+      .toBe('1. 黑 H8  2. 黑 I8 · 白 I9');
   });
 });

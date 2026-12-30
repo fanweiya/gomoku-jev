@@ -13,7 +13,7 @@ vi.stubGlobal("localStorage", {
   },
 });
 
-import { chooseAiMove } from "../src/game/JevClient";
+import { chooseAiMove, testAiConnection } from "../src/game/JevClient";
 
 const CANDIDATES = [
   { row: 7, col: 7, key: "H8", description: "center point" },
@@ -112,5 +112,45 @@ describe("chooseAiMove", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(choice.source).toBe('jev');
     expect(choice.key).toBe('I8');
+  });
+});
+
+describe("testAiConnection", () => {
+  beforeEach(() => {
+    fetchMock.mockClear();
+    storage.clear();
+  });
+
+  const config = { model: "jev-preview", apiKey: "test-key" };
+
+  it('200 且选点在候选内才报连接成功', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      answers: { next_move: { choice: 'I8', confidence: 0.9 } },
+    }), { status: 200 }));
+    const result = await testAiConnection(config);
+    expect(result.ok).toBe(true);
+  });
+
+  it('200 但选点在候选外报失败（对局会走本地兜底）', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      answers: { next_move: { choice: 'ZZ9', confidence: 0.9 } },
+    }), { status: 200 }));
+    const result = await testAiConnection(config);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('未给出可用选点');
+  });
+
+  it('200 空对象与 HTML 错误页都报失败', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('{}', { status: 200 }));
+    expect((await testAiConnection(config)).ok).toBe(false);
+    fetchMock.mockResolvedValueOnce(new Response('<html>proxy</html>', { status: 200 }));
+    expect((await testAiConnection(config)).ok).toBe(false);
+  });
+
+  it('非 200 仍报失败并带状态码', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('boom', { status: 500 }));
+    const result = await testAiConnection(config);
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('500');
   });
 });

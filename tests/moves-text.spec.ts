@@ -22,6 +22,11 @@ test('白步多于黑步时同样按 color 标注', () => {
   expect(formatMovesText(history)).toBe('1. 黑 H8 · 白 I9  2. 白 J10');
 });
 
+test('黑白白黑不倒排：黑步不回填只有白步的回合', () => {
+  const history = [B(0, 0), W(0, 1), W(0, 2), B(0, 3)];
+  expect(formatMovesText(history)).toBe('1. 黑 A1 · 白 B1  2. 白 C1  3. 黑 D1');
+});
+
 test('只有黑步与空历史', () => {
   expect(formatMovesText([B(0, 0)])).toBe('1. 黑 A1');
   expect(formatMovesText([])).toBe('');

@@ -238,7 +238,6 @@ function evaluateDirection(line: number[], testColor: Cell): DirectionPattern {
   for (let s = 0; s <= 4; s++) {
     let colorCount = 0;
     let zeroCount = 0;
-    let obstacle = false;
     for (let i = 0; i < 5; i++) {
       const v = line[s + i];
       if (v === testColor) {
@@ -246,11 +245,11 @@ function evaluateDirection(line: number[], testColor: Cell): DirectionPattern {
       } else if (v === 0) {
         zeroCount++;
       } else {
-        obstacle = true;
         break;
       }
     }
-    if (!obstacle && colorCount === 4 && zeroCount === 1) {
+    // 计数和等于窗口长度本身已排除障碍（遇阻提前 break，和必然不足），无需另设标记
+    if (colorCount === 4 && zeroCount === 1) {
       rushFour = true;
       break;
     }
@@ -274,7 +273,6 @@ function evaluateDirection(line: number[], testColor: Cell): DirectionPattern {
     }
     let colorCount = 0;
     let zeroCount = 0;
-    let obstacle = false;
     for (let i = 1; i <= 4; i++) {
       const v = line[s + i];
       if (v === testColor) {
@@ -282,11 +280,10 @@ function evaluateDirection(line: number[], testColor: Cell): DirectionPattern {
       } else if (v === 0) {
         zeroCount++;
       } else {
-        obstacle = true;
         break;
       }
     }
-    if (!obstacle && colorCount === 3 && zeroCount === 1) {
+    if (colorCount === 3 && zeroCount === 1) {
       openThree = true;
       break;
     }
@@ -307,7 +304,6 @@ function evaluateDirection(line: number[], testColor: Cell): DirectionPattern {
   for (let s = 0; s <= 4; s++) {
     let colorCount = 0;
     let zeroCount = 0;
-    let obstacle = false;
     for (let i = 0; i < 5; i++) {
       const v = line[s + i];
       if (v === testColor) {
@@ -315,11 +311,10 @@ function evaluateDirection(line: number[], testColor: Cell): DirectionPattern {
       } else if (v === 0) {
         zeroCount++;
       } else {
-        obstacle = true;
         break;
       }
     }
-    if (!obstacle && colorCount === 3 && zeroCount === 2) {
+    if (colorCount === 3 && zeroCount === 2) {
       sleepingThree = true;
       break;
     }
@@ -605,10 +600,11 @@ export function getCandidates(board: Board, aiColor: 2, max: number = 8): Candid
 
 /**
  * 终局棋谱文本：按每步实际 color 与落子顺序生成，不假设黑白交替。
- * 黑步（color 1）开启新回合，白步（color 2）填入当前回合的白位；当前回合
- * 对应颜色位已占用时另起一回合。历史上出现非交替颜色时（如 AI 出错把回合
- * 交还人类、没有产生棋步，人类连下两手），旧的下标两两配对会把后续每一步
- * 的黑白整体标错，这里改以 color 字段为准构造，配对错位不可能发生。
+ * 黑步（color 1）永远开启新回合，白步（color 2）填入当前回合的白位、
+ * 白位已占用时另起一回合。黑步若回填进只有白步的回合（如黑白白黑），
+ * 输出时按黑在前排列会把这一步与上一步的时序倒过来。
+ * 非交替颜色（如 AI 出错把回合交还人类、没有产生棋步，人类连下两手）
+ * 以 color 字段为准构造，配对错位不可能发生。
  */
 export function formatMovesText(
   history: readonly { row: number; col: number; color: 1 | 2 }[]
@@ -618,11 +614,7 @@ export function formatMovesText(
     const cell = cellKey(move.row, move.col);
     const current = rounds[rounds.length - 1];
     if (move.color === 1) {
-      if (current && current.black === undefined) {
-        current.black = cell;
-      } else {
-        rounds.push({ black: cell });
-      }
+      rounds.push({ black: cell });
     } else {
       if (current && current.white === undefined) {
         current.white = cell;

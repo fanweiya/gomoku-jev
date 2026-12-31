@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { loadAiConfig } from '../src/game/AiConfig';
+import { loadAiConfig, parseCustomHeaders } from '../src/game/AiConfig';
 
 // 模型兜底按 providerId 解析：subq 空模型补 subq-snap-1.2 而非
 // jev-preview；custom 空模型保持为空（由调用方报错），不做替换。
@@ -119,5 +119,28 @@ describe('loadAiConfig stored-shape validation', () => {
       );
       expect(loadAiConfig().endpoint).toContain('api.subq.ai');
     }
+  });
+});
+
+describe('parseCustomHeaders', () => {
+  it('accepts a plain object with string values', () => {
+    expect(parseCustomHeaders({ 'X-A': '1' })).toEqual({
+      headers: { 'X-A': '1' },
+      valid: true,
+    });
+    expect(parseCustomHeaders({})).toEqual({ headers: {}, valid: true });
+  });
+
+  it('rejects arrays, null, and primitives', () => {
+    for (const value of [['X-A: 1'], null, 'X-A: 1', 42, undefined]) {
+      expect(parseCustomHeaders(value)).toEqual({ headers: {}, valid: false });
+    }
+  });
+
+  it('flags non-string values invalid but keeps string entries', () => {
+    expect(parseCustomHeaders({ 'X-Good': '1', 'X-Bad': 2 })).toEqual({
+      headers: { 'X-Good': '1' },
+      valid: false,
+    });
   });
 });

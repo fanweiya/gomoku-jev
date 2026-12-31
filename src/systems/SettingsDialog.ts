@@ -1,6 +1,7 @@
 import {
   PROVIDER_PRESETS,
   loadAiConfig,
+  parseCustomHeaders,
   saveAiConfig,
   type UserAiConfig,
 } from '../game/AiConfig';
@@ -199,7 +200,9 @@ export class SettingsDialog {
     let customHeaders: Record<string, string> = {};
     if (customHeadersRaw) {
       try {
-        customHeaders = JSON.parse(customHeadersRaw);
+        const parsed = parseCustomHeaders(JSON.parse(customHeadersRaw));
+        if (!parsed.valid) throw new Error('invalid customHeaders shape');
+        customHeaders = parsed.headers;
       } catch {
         this.setStatus('请求头 JSON 格式无效，请检查语法。', 'error');
         return;
@@ -254,7 +257,9 @@ export class SettingsDialog {
     let customHeaders: Record<string, string> = {};
     if (customHeadersRaw) {
       try {
-        customHeaders = JSON.parse(customHeadersRaw);
+        const parsed = parseCustomHeaders(JSON.parse(customHeadersRaw));
+        if (!parsed.valid) throw new Error('invalid customHeaders shape');
+        customHeaders = parsed.headers;
       } catch {
         this.setStatus('自定义请求头必须是合法的 JSON 对象。', 'error');
         this.headersInput.focus();

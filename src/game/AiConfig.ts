@@ -105,6 +105,29 @@ export interface UserAiConfig {
 
 const STORAGE_KEY = 'gomoku_jev_ai_config';
 
+// customHeaders 形状校验的唯一实现：必须是普通对象且值全为 string。
+// headers 只保留 string 值的条目（loadAiConfig 读损坏存储时过滤用）；
+// valid=false 表示形状非法（SettingsDialog 收到用户输入时据此报错，
+// 不把数组/数字值等直赋进配置）。
+export function parseCustomHeaders(value: unknown): {
+  headers: Record<string, string>;
+  valid: boolean;
+} {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { headers: {}, valid: false };
+  }
+  const headers: Record<string, string> = {};
+  let valid = true;
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') {
+      headers[key] = entry;
+    } else {
+      valid = false;
+    }
+  }
+  return { headers, valid };
+}
+
 export function getPresetById(id: string): ProviderPreset {
   return PROVIDER_PRESETS.find((p) => p.id === id) || PROVIDER_PRESETS[0];
 }
@@ -154,16 +177,7 @@ export function loadAiConfig(): UserAiConfig {
         endpoint = preset.endpoint;
       }
     }
-    const headers: Record<string, string> = {};
-    if (
-      typeof stored.customHeaders === 'object' &&
-      stored.customHeaders !== null &&
-      !Array.isArray(stored.customHeaders)
-    ) {
-      for (const [key, value] of Object.entries(stored.customHeaders)) {
-        if (typeof value === 'string') headers[key] = value;
-      }
-    }
+    const { headers } = parseCustomHeaders(stored.customHeaders);
     return {
       providerId: preset.id,
       providerName: str(stored.providerName) || preset.name,

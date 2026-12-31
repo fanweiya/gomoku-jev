@@ -128,19 +128,50 @@ export function loadAiConfig(): UserAiConfig {
     if (!raw) {
       return getDefaultAiConfig();
     }
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
+    // localStorage 是外部数据：先验形状再用。非对象、未知 providerId
+    // 一律视为损坏，整体回默认配置，不把半截字段拼进可用配置。
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return getDefaultAiConfig();
+    }
+    const stored = parsed as Record<string, unknown>;
+    const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+    const providerId = str(stored.providerId) || 'typesafe';
+    if (!PROVIDER_PRESETS.some((preset) => preset.id === providerId)) {
+      return getDefaultAiConfig();
+    }
     // 兜底按 providerId 查对应 preset，不再一律用 typesafe 的值；
     // custom 的 defaultModel/endpoint 为空，空值保持为空，由调用方
     // 报错，不再静默替换为 jev-preview / typesafe 地址。
-    const preset = getPresetById(parsed.providerId || 'typesafe');
+    const preset = getPresetById(providerId);
+    // endpoint 非空时必须是 https URL（代理只转发白名单 https 上游），
+    // 验不过回 preset 地址，不把畸形地址带进请求层。
+    let endpoint = str(stored.endpoint) || preset.endpoint;
+    if (endpoint) {
+      try {
+        if (new URL(endpoint).protocol !== 'https:') endpoint = preset.endpoint;
+      } catch {
+        endpoint = preset.endpoint;
+      }
+    }
+    const headers: Record<string, string> = {};
+    if (
+      typeof stored.customHeaders === 'object' &&
+      stored.customHeaders !== null &&
+      !Array.isArray(stored.customHeaders)
+    ) {
+      for (const [key, value] of Object.entries(stored.customHeaders)) {
+        if (typeof value === 'string') headers[key] = value;
+      }
+    }
     return {
       providerId: preset.id,
-      providerName: parsed.providerName || preset.name,
-      shortName: parsed.shortName || preset.shortName,
-      endpoint: parsed.endpoint || preset.endpoint,
-      model: parsed.model || preset.defaultModel,
-      apiKey: parsed.apiKey || '',
-      customHeaders: parsed.customHeaders || {},
+      providerName: str(stored.providerName) || preset.name,
+      shortName: str(stored.shortName) || preset.shortName,
+      endpoint,
+      model: str(stored.model) || preset.defaultModel,
+      apiKey: str(stored.apiKey),
+      customHeaders: headers,
     };
   } catch {
     return getDefaultAiConfig();

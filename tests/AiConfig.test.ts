@@ -43,3 +43,81 @@ describe('loadAiConfig model fallback', () => {
     expect(loadAiConfig().model).toBe('openjev-0.1');
   });
 });
+
+// localStorage 损坏/被改写时先验形状：非对象、未知通道、字段类型错、
+// 畸形 endpoint 都不得直入配置。
+describe('loadAiConfig stored-shape validation', () => {
+  const store = new Map<string, string>();
+
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+    });
+  });
+
+  it('falls back to defaults for non-object JSON', () => {
+    for (const raw of ['"text"', '42', 'null', '[1,2]']) {
+      store.set('gomoku_jev_ai_config', raw);
+      expect(loadAiConfig().providerId).toBe('typesafe');
+      expect(loadAiConfig().model).toBe('jev-preview');
+    }
+  });
+
+  it('falls back to defaults for an unknown providerId', () => {
+    store.set(
+      'gomoku_jev_ai_config',
+      JSON.stringify({ providerId: 'evil', endpoint: 'https://evil.example/v1', model: 'x', apiKey: 'k' }),
+    );
+    const config = loadAiConfig();
+    expect(config.providerId).toBe('typesafe');
+    expect(config.endpoint).not.toContain('evil.example');
+    expect(config.apiKey).toBe('');
+  });
+
+  it('drops wrongly-typed fields instead of passing them through', () => {
+    store.set(
+      'gomoku_jev_ai_config',
+      JSON.stringify({
+        providerId: 'subq',
+        providerName: 123,
+        endpoint: 456,
+        model: { name: 'x' },
+        apiKey: ['k'],
+        customHeaders: ['X-Test: 1'],
+      }),
+    );
+    const config = loadAiConfig();
+    expect(config.model).toBe('subq-snap-1.2');
+    expect(config.apiKey).toBe('');
+    expect(config.customHeaders).toEqual({});
+    expect(config.endpoint).toContain('api.subq.ai');
+  });
+
+  it('keeps only string-valued custom headers', () => {
+    store.set(
+      'gomoku_jev_ai_config',
+      JSON.stringify({
+        providerId: 'custom',
+        endpoint: 'https://example.com/v1',
+        model: 'm',
+        apiKey: '',
+        customHeaders: { 'X-Good': '1', 'X-Bad': 2 },
+      }),
+    );
+    expect(loadAiConfig().customHeaders).toEqual({ 'X-Good': '1' });
+  });
+
+  it('rejects a non-https or malformed endpoint back to the preset', () => {
+    for (const endpoint of ['http://example.com/v1', 'not a url', 'javascript:alert(1)']) {
+      store.set(
+        'gomoku_jev_ai_config',
+        JSON.stringify({ providerId: 'subq', endpoint, model: '', apiKey: '' }),
+      );
+      expect(loadAiConfig().endpoint).toContain('api.subq.ai');
+    }
+  });
+});

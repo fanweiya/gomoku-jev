@@ -2,7 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import type { Plugin, Connect } from 'vite';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Buffer } from 'node:buffer';
-import { FORBIDDEN_HEADERS, allowsServerKey, isAllowedUpstream } from './functions/api/upstream-allowlist';
+import { allowsServerKey, isAllowedUpstream, parseProxyCustomHeaders } from './functions/api/upstream-allowlist';
 
 function jevProxyPlugin(mode: string): Plugin {
   const handler: Connect.NextHandleFunction = (req: IncomingMessage, res: ServerResponse, next: Connect.NextFunction) => {
@@ -35,7 +35,18 @@ function jevProxyPlugin(mode: string): Plugin {
       const env = loadEnv(mode, process.cwd(), '');
       const clientEndpoint = req.headers['x-jev-endpoint'] as string | undefined;
       const clientApiKey = req.headers['x-jev-api-key'] as string | undefined;
-      const clientCustomHeadersRaw = req.headers['x-jev-custom-headers'] as string | undefined;
+      const clientCustomHeadersRaw = req.headers['x-jev-custom-headers'];
+      // 自定义请求头先验形状：非法 JSON 或非普通对象直接 400，与客户端
+      // parseCustomHeaders 的报错口径一致，不静默忽略。
+      const customHeaders = clientCustomHeadersRaw
+        ? parseProxyCustomHeaders(clientCustomHeadersRaw)
+        : {};
+      if (!customHeaders) {
+        res.statusCode = 400;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: 'invalid custom headers' }));
+        return;
+      }
 
       let targetUrl = 'https://api.typesafe.ai/v1/systemone';
       if (clientEndpoint) {
@@ -89,18 +100,7 @@ function jevProxyPlugin(mode: string): Plugin {
             'Authorization': `Bearer ${apiKey}`,
           };
 
-          if (clientCustomHeadersRaw) {
-            try {
-              const parsed = JSON.parse(clientCustomHeadersRaw);
-              for (const [k, v] of Object.entries(parsed)) {
-                if (typeof v === 'string' && !FORBIDDEN_HEADERS.has(k.toLowerCase())) {
-                  headers[k] = v;
-                }
-              }
-            } catch {
-              // Ignore invalid json
-            }
-          }
+          Object.assign(headers, customHeaders);
 
           if (targetUrl.includes('codiv.ai') && !headers['User-Agent']) {
             headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';

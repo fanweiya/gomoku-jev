@@ -27,6 +27,33 @@ export const FORBIDDEN_HEADERS: ReadonlySet<string> = new Set([
   'set-cookie',
 ]);
 
+// 解析 x-jev-custom-headers 的唯一实现，Pages Function 与本地 vite
+// 代理共用。与客户端 parseCustomHeaders（src/game/AiConfig.ts）同口径：
+// 必须是普通对象，JSON 字符串/数组/数字等非普通对象一律非法，返回
+// null 由调用方回 400，不拆成数字键请求头、也不静默忽略。对象内只
+// 保留 string 值且不在 FORBIDDEN_HEADERS 内的条目。
+export function parseProxyCustomHeaders(raw: unknown): Record<string, string> | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value === 'string' && !FORBIDDEN_HEADERS.has(key.toLowerCase())) {
+      headers[key] = value;
+    }
+  }
+  return headers;
+}
+
 export function isAllowedUpstream(endpoint: string): boolean {
   let url: URL;
   try {

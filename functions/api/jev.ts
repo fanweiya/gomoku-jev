@@ -1,4 +1,4 @@
-import { FORBIDDEN_HEADERS, allowsServerKey, isAllowedUpstream } from './upstream-allowlist';
+import { allowsServerKey, isAllowedUpstream, parseProxyCustomHeaders } from './upstream-allowlist';
 
 interface Env {
   CF_CLEF_API_KEY?: string;
@@ -71,6 +71,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const clientEndpoint = reqHeaders.get('x-jev-endpoint');
   const clientApiKey = reqHeaders.get('x-jev-api-key');
   const clientCustomHeadersRaw = reqHeaders.get('x-jev-custom-headers');
+  // 自定义请求头先验形状：非法 JSON 或非普通对象直接 400，与客户端
+  // parseCustomHeaders 的报错口径一致，不静默忽略。
+  const customHeaders = clientCustomHeadersRaw
+    ? parseProxyCustomHeaders(clientCustomHeadersRaw)
+    : {};
+  if (!customHeaders) {
+    return json(400, { error: 'invalid custom headers' });
+  }
 
   let targetUrl = 'https://api.typesafe.ai/v1/systemone';
   if (clientEndpoint) {
@@ -110,18 +118,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       'Authorization': `Bearer ${apiKey}`,
     };
 
-    if (clientCustomHeadersRaw) {
-      try {
-        const parsed = JSON.parse(clientCustomHeadersRaw);
-        for (const [k, v] of Object.entries(parsed)) {
-          if (typeof v === 'string' && !FORBIDDEN_HEADERS.has(k.toLowerCase())) {
-            headers[k] = v;
-          }
-        }
-      } catch {
-        // Ignore invalid json
-      }
-    }
+    Object.assign(headers, customHeaders);
 
     if (targetUrl.includes('codiv.ai') && !headers['User-Agent']) {
       headers['User-Agent'] = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';

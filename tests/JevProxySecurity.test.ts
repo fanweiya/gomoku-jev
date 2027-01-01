@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ALLOWED_UPSTREAM_HOSTS, FORBIDDEN_HEADERS, allowsServerKey, isAllowedUpstream } from '../functions/api/upstream-allowlist';
+import { ALLOWED_UPSTREAM_HOSTS, FORBIDDEN_HEADERS, allowsServerKey, isAllowedUpstream, parseProxyCustomHeaders } from '../functions/api/upstream-allowlist';
 import { PROVIDER_PRESETS } from '../src/game/AiConfig';
 
 // 代理转发规则的安全边界：服务端密钥只允许流向预设上游，
@@ -66,5 +66,28 @@ describe('FORBIDDEN_HEADERS', () => {
       expect(host).not.toContain('/');
       expect(host).not.toContain(':');
     }
+  });
+});
+
+describe('parseProxyCustomHeaders', () => {
+  it('keeps string entries and drops forbidden or non-string ones', () => {
+    expect(
+      parseProxyCustomHeaders(
+        JSON.stringify({ 'X-Good': '1', Authorization: 'Bearer x', 'X-Num': 2 }),
+      ),
+    ).toEqual({ 'X-Good': '1' });
+    expect(parseProxyCustomHeaders('{}')).toEqual({});
+  });
+
+  it('rejects non-plain-object JSON instead of splitting it into numeric keys', () => {
+    for (const raw of ['"X-Test: 1"', '["X-Test: 1"]', '42', 'true', 'null']) {
+      expect(parseProxyCustomHeaders(raw)).toBeNull();
+    }
+  });
+
+  it('rejects malformed JSON and non-string input', () => {
+    expect(parseProxyCustomHeaders('{not json')).toBeNull();
+    expect(parseProxyCustomHeaders(undefined)).toBeNull();
+    expect(parseProxyCustomHeaders(['{"X-Good":"1"}'])).toBeNull();
   });
 });
